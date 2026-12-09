@@ -981,6 +981,18 @@ test('printer and storage icons and Router 2 USB port support connecting USB pri
   assert.equal(portSummary.usedLan, 6);
   assert.equal(portSummary.freeLan, 5);
 
+  const { topology: withNas } = NL.addDeviceToPort(wiredAp, 'router-2', 'usb', {
+    name: 'Nas Storage',
+    type: 'storage',
+    icon: 'storage',
+    ip: '192.168.100.250',
+  });
+  assert.equal(
+    NL.evaluateWiringDiagnostics(withNas).some((f) => f.id === 'dup-ip-192.168.100.250'),
+    false,
+    'USB NAS sharing its parent Router 2 IP must not trigger a duplicate IP warning'
+  );
+
   const { topology: withPrinter, newNode } = NL.addDeviceToPort(wiredAp, 'router-2', 'usb', {
     name: 'Epson Printer',
     type: 'printer',

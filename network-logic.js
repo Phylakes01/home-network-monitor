@@ -1091,11 +1091,23 @@
       });
     }
 
-    // 3. Check duplicate IPs
+    // 3. Check duplicate IPs (ignore USB peripherals like NAS/printers hosted on their parent router's own IP)
+    const nodesById = new Map(nodes.map((n) => [n.id, n]));
+    const isUsbHostedOnParentIp = (node) => {
+      const nodeIp = (node?.ip || '').trim();
+      if (!nodeIp || !node?.parentRouterId) return false;
+      const parent = nodesById.get(node.parentRouterId);
+      if (!parent || (parent.ip || '').trim() !== nodeIp) return false;
+      const parentPort = Array.isArray(parent.ports)
+        ? parent.ports.find((p) => p.id === node.parentPortId)
+        : null;
+      return parentPort?.role === 'usb' || node.parentPortId === 'usb';
+    };
+
     const ipOwners = new Map();
     for (const node of nodes) {
       const ip = (node.ip || '').trim();
-      if (!ip) continue;
+      if (!ip || isUsbHostedOnParentIp(node)) continue;
       if (!ipOwners.has(ip)) ipOwners.set(ip, []);
       ipOwners.get(ip).push(node);
     }
