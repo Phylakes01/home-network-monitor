@@ -1,0 +1,13 @@
+# Local secrets, router admin credentials, viewer share tokens & live personal topology
+router1-sync.json
+viewer-config.json
+network-config.json
+
+# Runtime & OS files
+*.tmp
+*.log
+.env
+.env.*
+node_modules/
+.DS_Store
+Thumbs.db
