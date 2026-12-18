@@ -1538,13 +1538,19 @@
     );
 
     const seenNewIds = new Set();
+    const clientNodes = new Map();
+    const reportedParents = [];
     for (const dev of syncedDevices) {
-      if (!dev || !dev.ip) continue;
+      if (!dev || (!dev.ip && !dev.mac)) continue;
+      if (dev.wiringId) {
+        clientNodes.set(dev.id, dev.wiringId);
+        continue;
+      }
       if (!includeOffline && !dev.online) continue;
 
-      const cleanIp = String(dev.ip).trim();
+      const cleanIp = String(dev.ip || '').trim();
       const cleanMac = String(dev.mac || '').trim().toLowerCase().replace(/-/g, ':');
-      if (existingIps.has(cleanIp)) continue;
+      if (existingIps.has(cleanIp) && !dev.path) continue;
       if (cleanMac && (existingMacs.has(cleanMac) || KNOWN_CORE_MACS.has(cleanMac))) continue;
 
       const rawKey = (cleanMac || cleanIp).replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '');
@@ -1554,9 +1560,11 @@
         nodeId = `r1-sync-${rawKey}-${counter++}`;
       }
       seenNewIds.add(nodeId);
+      if (dev.id) clientNodes.set(dev.id, nodeId);
+      if (dev.parent) reportedParents.push([nodeId, dev.parent]);
 
       const isWifi = String(dev.portType || '').toUpperCase() === 'WIFI';
-      const fullName = String(dev.name || cleanIp).trim() || cleanIp;
+      const fullName = String(dev.name || cleanIp || 'Unnamed device').trim() || 'Unnamed device';
       const shortName = fullName.length > 16 ? fullName.slice(0, 15) + '…' : fullName;
       const portLabel = String(dev.port || (isWifi ? 'Wi-Fi' : 'LAN')).trim();
       const wifiMode = String(dev.wifiMode || '').trim();
@@ -1577,7 +1585,7 @@
         /android|iphone|ipad|ios|galaxy|pixel|oppo|vivo|xiaomi|redmi|poco|realme|huawei|samsung|mobile|phone/i.test(
           `${dev.devType || ''} ${fullName} ${dev.hostName || ''}`
         );
-      const roamedToRouter3 = Boolean(r3WiredApActive && isLan1Port && isMobileClient);
+      const roamedToRouter3 = Boolean(!dev.path && r3WiredApActive && isLan1Port && isMobileClient);
 
       const rssiVal = typeof dev.rssi === 'number' && Number.isFinite(dev.rssi) ? dev.rssi : null;
       const rxRateVal = typeof dev.rxRate === 'number' && Number.isFinite(dev.rxRate) ? dev.rxRate : null;
@@ -1640,7 +1648,7 @@
           ip: cleanIp,
           mac: cleanMac,
           ipPlaceholder: cleanIp,
-          notes: `Auto-synced from Router 1 (${isWifi ? 'Wireless' : 'Wired'} ${portLabel}${
+          notes: (dev.path === 'Connection path unknown' ? dev.path + '. ' : '') + `Auto-synced from Router 1 (${isWifi ? 'Wireless' : 'Wired'} ${portLabel}${
             wifiMode ? `, ${wifiMode}` : ''
           }${signalNote}, MAC ${cleanMac || 'n/a'}).`,
           core: false,
@@ -1672,6 +1680,14 @@
       }
     }
 
+    // The current inventory supplies verified upstream IDs. Resolve them after both
+    // endpoints exist, including when a child precedes its switch in the report.
+    for (const [id, parent] of reportedParents) {
+      const host = clientNodes.get(parent);
+      if (!host || host === id) continue;
+      next.nodes.find(n => n.id === id).parentRouterId = host;
+      next.links.find(l => l.to === id).from = host;
+    }
     return next;
   }
 

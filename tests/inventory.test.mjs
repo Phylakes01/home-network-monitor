@@ -115,3 +115,23 @@ test('read-only wiring matches anonymized clients without sending private identi
   assert.equal(nodes.find(n => !n.configuredOnly).parent, 'router-2');
   assert.ok(!JSON.stringify(nodes).includes(station.mac));
 });
+
+test('original topology keeps confirmed parents, unassigned Wi-Fi stations and the USB drive', () => {
+  const base = Net.createWiredApTopology();
+  const { topology, newNode } = Net.addDeviceToPort(base, 'router-2', 'usb', { name: 'NAS', type: 'storage' });
+  const upstream = topology.nodes.find(n => n.id === 'router-3');
+  const records = inventory([
+    { ...pc, name: 'Mobile device', port: 'LAN1' },
+    { ...phone, ip: '', apMac: upstream.mac },
+    { ...pc, name: 'Access point', mac: upstream.mac, ip: upstream.ip },
+  ]);
+  const clients = withWiring(topology, records).filter(d => !d.configuredOnly);
+  const network = Net.mergeRouter1SyncedDevices(topology, clients);
+  const station = network.nodes.find(d => d.mac === phone.mac);
+  assert.equal(station.parentRouterId, 'router-3');
+  assert.equal(network.links.find(l => l.to === station.id).from, 'router-3');
+  assert.equal(network.nodes.filter(d => d.id === 'router-3').length, 1);
+  assert.equal(network.nodes.find(d => d.id === newNode.id).parentRouterId, 'router-2');
+  assert.match(network.nodes.find(d => d.mac === pc.mac).notes, /Connection path unknown/);
+  assert.ok(network.nodes.every(n => Net.computeTopologyLayout(network).positions[n.id]));
+});

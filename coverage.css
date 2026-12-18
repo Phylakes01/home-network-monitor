@@ -322,3 +322,16 @@
   .editing .map-legend, .editing .map-note { display: none; }
   .map-tools button { width: 34px; height: 34px; }
 }
+
+.coverage-view { --map-accent: #006f57; --green: var(--map-accent); }
+[data-theme="dark"] .coverage-view { --map-accent: #6bdcc0; }
+.coverage-view :is(button, .country-lock, .coverage-marker) svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linejoin: round; stroke-linecap: round;
+}
+.coverage-view .map-settings { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+.coverage-view .map-settings[aria-expanded="true"] { color: var(--map-accent); }
+.coverage-view .coverage-rail .select-control { width: 100%; min-width: 0; }
+.coverage-view .coverage-rail :is(button, input, select) { min-width: 0; }
+.coverage-view .coverage-rail .input-control { padding-inline: 7px; }
+.coverage-view .coverage-rail #placeQuery { padding-right: 36px; }

@@ -6,9 +6,11 @@ Run `node server.mjs` or double-click [start-monitor.bat](./start-monitor.bat) o
 
 Copy [router1-sync.example.json](./router1-sync.example.json) to `router1-sync.json` on the monitor computer and set the host and credentials there. The server also accepts `ROUTER1_HOST`, `ROUTER1_USER` and `ROUTER1_PASS`. The browser never needs a router login. Keep the admin server on localhost and use the Huawei management interface only on a trusted home network. The existing router integration uses HTTP.
 
-The dashboard refreshes 10 seconds after each poll. It reads Router 1's LAN device table and, when available, the associated Wi-Fi stations. The same active clients appear in the diagram and list. The count excludes Router 1. Select a client for its address, status, connection and any available port and signal data. A LAN port alone cannot identify a downstream access point or switch. Dotted lines indicate **Connection path unknown**. An explicit upstream device identifier links a client to its reported parent.
+The original Network workspace includes the three-router wiring diagram, physical patch panel, device inspector, diagnostics and light/dark theme switch. Select a node to inspect it. The diagram keeps saved devices such as Router 2, Router 3 and the USB NAS visible independently of the live client count. A ping to a shared NAS address checks its host router.
 
-When the router is unavailable, the header displays **Saved snapshot** if a previous result exists. The timestamp remains the time of the successful reading. The local server keeps its latest successful inventory in `router1-snapshot.json`. It retries automatically while the dashboard is open. A successful empty result clears the device list.
+**Router 1 Live Clients** shows active clients by default. The server reads the LAN device table and available Wi-Fi associations. The default refresh interval is 10 seconds. Use the header selector to adjust it. The client list shows **Connection path unknown** when a LAN port alone cannot identify the downstream access point or switch.
+
+When the router is unavailable, an alert displays **Saved snapshot** if a previous result exists. The timestamp remains the time of the successful reading. The local server keeps its latest successful inventory in `router1-snapshot.json`. It retries automatically while the dashboard is open. A successful empty result clears the device list.
 
 ## Wi-Fi Coverage
 

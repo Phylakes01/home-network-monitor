@@ -350,11 +350,15 @@ test('classifyArpNeighbors and getRouter3ProbeCandidates map 192.168.100.2 to TV
   assert.equal(candidates.some((c) => c.ip === '192.168.0.1'), true);
 });
 
-test('dashboard defaults to dark mode and only Network and Wi-Fi Coverage appear in the header', () => {
+test('original themed topology, inspector and patch panel remain available alongside Wi-Fi Coverage', () => {
   const css = fs.readFileSync(path.join(rootDir, 'styles.css'), 'utf8');
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(css, /color-scheme: dark/);
-  assert.match(html, /data-theme="dark"/);
+  assert.match(css, /color-scheme: light/);
+  assert.match(css, /\[data-theme="dark"\]/);
+  for (const id of ['themeToggleBtn', 'topologySvg', 'tabPanelPatch', 'tabPanelR1Clients', 'deviceEditForm']) {
+    assert.ok(html.includes('id="' + id + '"'), id);
+  }
   const nav = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(m => m[1]), ['Network', 'Wi-Fi Coverage']);
   assert.match(html, /id="settingsPanel"[^>]+hidden/);
