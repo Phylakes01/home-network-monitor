@@ -220,6 +220,16 @@ test('HTTP server serves dashboard assets and handles API endpoints safely', asy
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  // A private home pin stays separate from static assets and topology exports.
+  const home = { lat: 14.58, lng: 120.98 };
+  await fs.writeFile(path.join(tmpDir, 'home-location.json'), JSON.stringify(home));
+  assert.equal((await fetch(baseUrl + '/home-location.json')).status, 404);
+  assert.equal((await fetch(baseUrl + '/api/home-location')).status, 403);
+  const pinResponse = await fetch(baseUrl + '/api/home-location', {
+    method: 'POST', headers: { origin: baseUrl, 'content-type': 'application/json' }, body: '{}',
+  });
+  assert.deepEqual(await pinResponse.json(), { pin: home });
+
   // Static files
   const idxRes = await fetch(`${baseUrl}/`);
   assert.equal(idxRes.status, 200);
@@ -229,6 +239,15 @@ test('HTTP server serves dashboard assets and handles API endpoints safely', asy
 
   const cssRes = await fetch(`${baseUrl}/styles.css`);
   assert.equal(cssRes.status, 200);
+
+  for (const asset of ['coverage.js', 'coverage.css', 'location-fix.js', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css']) {
+    assert.ok(html.includes('./' + asset));
+    const res = await fetch(`${baseUrl}/${asset}`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), asset.endsWith('.css') ? /css/ : /javascript/);
+    await res.arrayBuffer();
+  }
+  assert.equal((await fetch(`${baseUrl}/vendor/leaflet/other.js`)).status, 404);
 
   // Blocked server source file
   const secretRes = await fetch(`${baseUrl}/server.mjs`);
@@ -399,7 +418,7 @@ function() {
   });
 });
 
-test('HTTP server exposes /api/router1-sync/status, /config, and /devices safely', async (t) => {
+test('HTTP server exposes /api/router1-sync/status and /devices with server-only configuration', async (t) => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'homenet-r1sync-test-'));
   const configPath = path.join(tmpDir, 'network-config.json');
   const router1SyncConfigPath = path.join(tmpDir, 'router1-sync.json');
@@ -440,24 +459,16 @@ test('HTTP server exposes /api/router1-sync/status, /config, and /devices safely
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  const badCfg = await fetch(`${baseUrl}/api/router1-sync/config`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ host: '127.0.0.1;whoami', username: 'test-admin', password: 'secret' }),
-  });
-  assert.equal(badCfg.status, 400);
-
-  const saveCfg = await fetch(`${baseUrl}/api/router1-sync/config`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ host: '192.168.100.1', username: 'test-admin', password: 'secret', autoSync: true, testNow: false }),
-  });
-  assert.equal(saveCfg.status, 200);
+  await fs.writeFile(router1SyncConfigPath, JSON.stringify({
+    host: '192.168.100.1', username: 'test-admin', password: 'secret', autoSync: true
+  }));
+  const config = await fetch(baseUrl + '/api/router1-sync/config', { method: 'POST' });
+  assert.equal(config.status, 405);
 
   const statusPayload = await (await fetch(`${baseUrl}/api/router1-sync/status`)).json();
   assert.equal(statusPayload.configured, true);
   assert.equal(statusPayload.host, '192.168.100.1');
-  assert.equal(statusPayload.username, 'test-admin');
+  assert.equal('username' in statusPayload, false);
   assert.equal('password' in statusPayload, false, 'Password must never be returned by /status');
 
   const devRes = await fetch(`${baseUrl}/api/router1-sync/devices`);
@@ -487,4 +498,45 @@ test('real detectLocalNetworkInfo and pingHost return structured results without
 
   // Invalid host still rejects before spawning process
   await assert.rejects(() => pingHost('127.0.0.1; echo hacked'), /Invalid host/i);
+});
+
+test('Router 1 failures preserve only the last successful timestamp and data across restarts', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'monitor-stale-'));
+  const file = path.join(folder, 'router1-sync.json');
+  const saveConfig = host => fs.writeFile(file, JSON.stringify({ host, username: 'test-account', password: 'example-test-only' }));
+  await saveConfig('192.0.2.1');
+  let online = true;
+  const servers = [];
+  const stamp = '2026-05-01T08:00:00Z';
+  async function launch() {
+    const server = createMonitorServer({ router1SyncConfigPath: file, fetchRouter1DevicesFn: async () => {
+      if (!online) throw new Error('example-test-only');
+      return { syncedAt: stamp, devices: [{ online: true, name: 'Sample device', ip: '192.0.2.12' }] };
+    } });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    return (url = '/api/router1-sync/devices?force=1') => fetch(origin + url);
+  }
+  t.after(async () => {
+    for (const server of servers) await new Promise(resolve => server.close(resolve));
+    await fs.rm(folder, { recursive: true, force: true });
+  });
+  const first = await launch();
+  const live = await (await first()).json();
+  assert.ok(live.ok);
+  online = false;
+  for (const request of [first, await launch()]) {
+    const stale = await (await request()).json();
+    assert.equal(stale.stale, true);
+    assert.equal(stale.syncedAt, stamp);
+    assert.deepEqual(stale.devices, live.devices);
+    assert.doesNotMatch(JSON.stringify(stale), /example-test-only|test-account/);
+    assert.doesNotMatch(await (await request('/api/router1-sync/status')).text(), /example-test-only|test-account/);
+    assert.equal((await request('/router1-snapshot.json')).status, 404);
+  }
+  await saveConfig('192.0.2.2');
+  assert.equal((await first()).status, 502);
+  online = true;
+  assert.ok((await (await first()).json()).ok);
 });

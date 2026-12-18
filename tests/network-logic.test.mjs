@@ -268,14 +268,14 @@ test('computeTopologyLayout keeps all nodes inside bounds with zero bounding-box
   checkLayoutBounds(topo, 'all-6-filled');
 });
 
-test('all DOM element IDs referenced in app.js exist in index.html', () => {
+test('all DOM element IDs referenced in app.js and coverage.js exist in index.html', () => {
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-  const js = fs.readFileSync(path.join(rootDir, 'app.js'), 'utf8');
+  const js = ['app.js', 'coverage.js'].map(file => fs.readFileSync(path.join(rootDir, file), 'utf8')).join('\n');
 
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
   const jsRefs = [...new Set([...js.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]))];
 
-  assert.ok(jsRefs.length > 20, 'Expected app.js to reference DOM IDs');
+  assert.ok(jsRefs.length > 20, 'Expected the dashboard scripts to reference DOM IDs');
   const missing = jsRefs.filter((id) => !htmlIds.has(id));
   assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
 });
@@ -350,13 +350,15 @@ test('classifyArpNeighbors and getRouter3ProbeCandidates map 192.168.100.2 to TV
   assert.equal(candidates.some((c) => c.ip === '192.168.0.1'), true);
 });
 
-test('styles.css uses shadcn/ui Zinc design tokens with light default and dark theme support', () => {
+test('dashboard defaults to dark mode and only Network and Wi-Fi Coverage appear in the header', () => {
   const css = fs.readFileSync(path.join(rootDir, 'styles.css'), 'utf8');
-  for (const token of ['--background:', '--foreground:', '--card:', '--primary:', '--muted:', '--border:', '--ring:', '[data-theme="dark"]']) {
-    assert.ok(css.includes(token), `Expected shadcn/ui token ${token} in styles.css`);
-  }
-  assert.equal(css.includes('#090e1a'), false, 'Old dark-navy AI slop canvas color should be removed');
-  assert.equal(css.includes('#06b6d4'), false, 'Old neon cyan accent should be removed');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(css, /color-scheme: dark/);
+  assert.match(html, /data-theme="dark"/);
+  const nav = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(m => m[1]), ['Network', 'Wi-Fi Coverage']);
+  assert.match(html, /id="settingsPanel"[^>]+hidden/);
+  assert.doesNotMatch(html, /type="password"/);
 });
 
 test('mergeRouter1SyncedDevices merges live wired/Wi-Fi clients without core duplicates or layout overlap', () => {

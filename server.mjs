@@ -17,6 +17,8 @@ import {
   safeResolveStaticPath,
 } from './server-utils.mjs';
 import { fetchRouter1Devices } from './router1-sync.mjs';
+import { createPhonePairing, localPhoneRequest } from './phone-location.mjs';
+import locationTools from './location-fix.js';
 import {
   VIEWER_COOKIE_NAME,
   VIEWER_SECURITY_HEADERS,
@@ -274,6 +276,7 @@ async function readRouter1SyncCredentials(router1SyncConfigPath) {
 }
 
 export function createMonitorServer(options = {}) {
+  const phone = createPhonePairing(options.phonePairing);
   const rootDir = options.rootDir || __dirname;
   const configPath = options.configPath || path.join(rootDir, 'network-config.json');
   const router1SyncConfigPath = options.router1SyncConfigPath || path.join(rootDir, 'router1-sync.json');
@@ -284,6 +287,7 @@ export function createMonitorServer(options = {}) {
   const networkInfoFn = options.networkInfoFn || detectLocalNetworkInfo;
   const fetchRouter1DevicesFn = options.fetchRouter1DevicesFn || fetchRouter1Devices;
 
+  const snapshotPath = path.join(path.dirname(router1SyncConfigPath), 'router1-snapshot.json');
   let syncCache = null; // { expiresAt, payload }
   let syncInFlight = null;
   let lastSyncAt = null;
@@ -295,26 +299,32 @@ export function createMonitorServer(options = {}) {
 
   async function runRouter1Sync(creds, force = false) {
     const now = Date.now();
-    if (!force && syncCache && syncCache.expiresAt > now) {
+    if (!force && syncCache?.payload.host === creds.host && syncCache.expiresAt > now) {
       return syncCache.payload;
     }
-    if (!force && syncInFlight) {
+    if (syncInFlight) {
       return syncInFlight;
     }
 
     syncInFlight = (async () => {
       try {
-        const payload = await fetchRouter1DevicesFn({
+        const result = await fetchRouter1DevicesFn({
           host: creds.host,
           username: creds.username,
           password: creds.password,
         });
-        lastSyncAt = payload.syncedAt || new Date().toISOString();
+        if (!Array.isArray(result?.devices) || result.ok === false) throw new Error('Invalid device data');
+        lastSyncAt = result.syncedAt || new Date().toISOString();
+        const payload = { ok: true, host: creds.host, syncedAt: lastSyncAt,
+          devices: result.devices, summary: result.summary };
+        // Store only a successful inventory, separately from configuration and public assets.
+        await writeJsonAtomic(snapshotPath, payload).catch(() => {});
         lastSyncError = null;
         syncCache = { expiresAt: Date.now() + 4000, payload };
         return payload;
       } catch (err) {
-        lastSyncError = err?.message || 'Router 1 sync failed';
+        lastSyncError = 'Router 1 unavailable';
+        if (syncCache) syncCache.expiresAt = 0;
         throw err;
       } finally {
         syncInFlight = null;
@@ -329,6 +339,25 @@ export function createMonitorServer(options = {}) {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
+
+      if (pathname === '/api/home-location') {
+        if (method !== 'POST' || !localPhoneRequest(req)) return sendJson(res, 403, { error: 'Local dashboard only' });
+        try {
+          const file = path.join(path.dirname(configPath), 'home-location.json');
+          const { lat, lng } = JSON.parse(await fs.readFile(file, 'utf8'));
+          return sendJson(res, 200, { pin: locationTools.validPin({ lat, lng }) ? { lat, lng } : null });
+        } catch {
+          return sendJson(res, 200, { pin: null });
+        }
+      }
+
+      if (pathname === '/api/phone-location') {
+        if (method !== 'POST' || !localPhoneRequest(req)) {
+          return sendJson(res, 403, { error: 'Open the dashboard on localhost to use a phone.' });
+        }
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, phone.control(body || {}));
+      }
 
       // Health endpoint
       if (pathname === '/api/health') {
@@ -426,69 +455,9 @@ export function createMonitorServer(options = {}) {
         return sendJson(res, 200, {
           configured: cfg.configured,
           host: cfg.host,
-          username: cfg.username,
           autoSync: cfg.autoSync,
           lastSyncAt,
           lastError: lastSyncError,
-        });
-      }
-
-      // Router 1 live sync credentials config
-      if (pathname === '/api/router1-sync/config') {
-        if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-        const body = await readJsonBody(req);
-        const existing = await readRouter1SyncConfig();
-        const host = String(body.host || existing.host || '192.168.100.1').trim();
-        const username = String(body.username ?? existing.username ?? '').trim();
-        const password =
-          body.password !== undefined && String(body.password) !== ''
-            ? String(body.password)
-            : existing.password;
-        const autoSync = body.autoSync !== undefined ? Boolean(body.autoSync) : existing.autoSync;
-
-        if (!host || !isValidHost(host)) {
-          return sendJson(res, 400, { error: `Invalid Router 1 host: "${host}"` });
-        }
-        if (!username || !password) {
-          return sendJson(res, 400, { error: 'Username and password are required.' });
-        }
-
-        const nextCfg = { host, username, password, autoSync };
-        const tmpPath = `${router1SyncConfigPath}.${process.pid}.${Date.now()}.tmp`;
-        await fs.writeFile(tmpPath, JSON.stringify(nextCfg, null, 2), 'utf8');
-        await fs.rename(tmpPath, router1SyncConfigPath);
-        syncCache = null;
-
-        let syncResult = null;
-        if (body.testNow !== false) {
-          try {
-            syncResult = await runRouter1Sync(nextCfg, true);
-          } catch (err) {
-            return sendJson(res, 502, {
-              error: err?.message || 'Saved credentials, but Router 1 sync failed.',
-              status: {
-                configured: true,
-                host,
-                username,
-                autoSync,
-                lastSyncAt,
-                lastError: lastSyncError,
-              },
-            });
-          }
-        }
-
-        return sendJson(res, 200, {
-          ok: true,
-          status: {
-            configured: true,
-            host,
-            username,
-            autoSync,
-            lastSyncAt,
-            lastError: lastSyncError,
-          },
-          syncResult,
         });
       }
 
@@ -498,17 +467,23 @@ export function createMonitorServer(options = {}) {
         const cfg = await readRouter1SyncConfig();
         if (!cfg.configured) {
           return sendJson(res, 400, {
-            error: 'Router 1 sync is not configured yet. Open Router 1 Sync settings to enter credentials.',
+            error: 'Router 1 requires server configuration.',
           });
         }
         const force = url.searchParams.get('force') === '1';
         try {
           const payload = await runRouter1Sync(cfg, force);
           return sendJson(res, 200, payload);
-        } catch (err) {
-          return sendJson(res, 502, {
-            error: err?.message || 'Unable to sync devices from Router 1.',
-          });
+        } catch {
+          let saved = syncCache?.payload;
+          if (!saved) {
+            try { saved = JSON.parse(await fs.readFile(snapshotPath, 'utf8')); } catch { /* First run. */ }
+          }
+          if (saved?.host === cfg.host && Array.isArray(saved.devices) && Number.isFinite(Date.parse(saved.syncedAt))) {
+            return sendJson(res, 200, { ok: false, stale: true, host: cfg.host,
+              devices: saved.devices, syncedAt: saved.syncedAt });
+          }
+          return sendJson(res, 502, { error: 'Router 1 unavailable' });
         }
       }
 
@@ -574,11 +549,12 @@ export function createMonitorServer(options = {}) {
     } catch (err) {
       const status = err?.statusCode || 500;
       if (!res.headersSent) {
-        sendJson(res, status, { error: err?.message || 'Internal server error' });
+        sendJson(res, status, { error: req.url?.startsWith('/api/router1-sync/') ? 'Router 1 unavailable' : err?.message || 'Internal server error' });
       }
     }
   });
 
+  server.once('close', phone.close);
   return server;
 }
 
@@ -867,18 +843,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
     const dashboardUrl = `http://${displayHost}:${port}`;
     console.log('');
     console.log('========================================================');
-    console.log('  HomeNet Monitor - Live ICMP Ping Agent Running');
+    console.log('  HomeNet Monitor');
     console.log(`  Admin URL     : ${dashboardUrl}`);
     if (!viewerDisabled) {
       try {
-        const vCfg = await ensureViewerConfig(path.join(__dirname, 'viewer-config.json'));
+        await ensureViewerConfig(path.join(__dirname, 'viewer-config.json'));
         const viewerServer = createViewerServer({ rootDir: __dirname });
         viewerServer.on('error', (vErr) => {
           console.error(`  Viewer Server Error: ${vErr?.message || vErr}`);
         });
         viewerServer.listen(viewerPort, viewerHost, () => {
           const displayViewerHost = viewerHost === '0.0.0.0' ? 'localhost' : viewerHost;
-          console.log(`  Read-Only Link: http://${displayViewerHost}:${viewerPort}/v/${vCfg.shareToken}`);
+          console.log(`  Read-only viewer listening on ${displayViewerHost}:${viewerPort}`);
           console.log('  Press Ctrl+C to stop');
           console.log('========================================================');
           console.log('');

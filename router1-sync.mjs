@@ -31,7 +31,7 @@ function cleanDisplayValue(val = '') {
 
 /**
  * Parses `/html/bbsp/common/GetLanUserDevInfo.asp` output from Huawei ONTs
- * and returns deduplicated wired + wireless IPv4 client devices.
+ * and returns deduplicated wired and wireless clients, even before DHCP completes.
  */
 export function parseHuaweiLanUserDevInfo(rawText = '') {
   if (typeof rawText !== 'string' || !rawText) return [];
@@ -51,10 +51,10 @@ export function parseHuaweiLanUserDevInfo(rawText = '') {
   }
 
   // Extract only the first `new Array(...)` block so the `if/else` fallback branch does not duplicate entries
-  const firstArrayMatch = /new\s+Array\(([\s\S]*?),\s*null\)/i.exec(rawText);
+  const firstArrayMatch = /new\s+Array\(\s*(new\s+USERDevice\([\s\S]*?),\s*null\s*\)/i.exec(rawText);
   const devSection = firstArrayMatch ? firstArrayMatch[1] : rawText;
 
-  const devRegex = /new\s+USERDevice\(([^)]*)\)/g;
+  const devRegex = /new\s+USERDevice\(((?:"(?:[^"\\]|\\.)*"|[^")])*)\)/g;
   const seenKeys = new Set();
   const devices = [];
   let devMatch;
@@ -64,23 +64,25 @@ export function parseHuaweiLanUserDevInfo(rawText = '') {
     if (args.length < 11) continue;
 
     const domain = args[0] || '';
-    const ip = cleanDisplayValue(args[1]);
+    const address = cleanDisplayValue(args[1]);
     const mac = normalizeMac(args[2]);
     const rawPort = cleanDisplayValue(args[3]);
     const port = rawPort === 'LAN0' || rawPort === 'SSID0' ? '' : rawPort;
     const ipType = cleanDisplayValue(args[4]) || 'DHCP';
     const devType = cleanDisplayValue(args[5]);
     const status = cleanDisplayValue(args[6]) || 'Offline';
-    const portType = (cleanDisplayValue(args[7]) || (port.startsWith('SSID') ? 'WIFI' : 'ETH')).toUpperCase();
+    const medium = cleanDisplayValue(args[7]).toUpperCase();
+    const portType = /^(WIFI|WLAN|WI-FI)$/.test(medium) || /^SSID/i.test(port) ? 'WIFI'
+      : /^(ETH|ETHERNET|LAN)$/.test(medium) || /^LAN/i.test(port) ? 'ETH' : 'UNKNOWN';
     const duration = cleanDisplayValue(args[8]);
     const hostName = cleanDisplayValue(args[9]);
-    const ipv4Enabled = args[10] || '1';
+    const ip = address !== '0.0.0.0' && isValidHost(address) ? address : '';
     const userDevAlias = cleanDisplayValue(args[13]);
     const leaseRemainingSec = Number(args[15]) || 0;
 
-    if (ipv4Enabled !== '1' || !ip || !isValidHost(ip)) continue;
+    if (!mac && !ip) continue;
 
-    const dedupeKey = `${mac || 'nomac'}|${ip}`;
+    const dedupeKey = [mac, ip, status].join('|');
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
 
@@ -96,8 +98,8 @@ export function parseHuaweiLanUserDevInfo(rawText = '') {
       devType,
       ip,
       mac,
-      port: port || (portType === 'WIFI' ? 'Wi-Fi' : 'LAN'),
-      portType: portType === 'WIFI' ? 'WIFI' : 'ETH',
+      port,
+      portType,
       ipType,
       status: online ? 'Online' : 'Offline',
       online,
@@ -118,7 +120,7 @@ export function parseHuaweiLanUserDevInfo(rawText = '') {
  * Parses `/html/amp/wlaninfo/getassociateddeviceinfo.asp` output from Huawei ONTs
  * and returns a Map keyed by normalized MAC -> { rssi, rxRate, txRate, snr, workingMode }.
  */
-export function parseHuaweiAssociatedDevices(rawText = '') {
+export function parseHuaweiAssociatedDevices(rawText = '', clients = null) {
   const result = new Map();
   if (typeof rawText !== 'string' || !rawText) return result;
 
@@ -138,6 +140,13 @@ export function parseHuaweiAssociatedDevices(rawText = '') {
       return Number.isFinite(num) ? num : null;
     };
 
+    if (clients) {
+      const radio = /WLANConfiguration\.(\d+)\./i.exec(args[0]);
+      const address = cleanDisplayValue(args[13]);
+      clients.push({ mac, ip: address !== '0.0.0.0' && isValidHost(address) ? address : '',
+        name: cleanDisplayValue(args[14]), port: radio ? 'SSID' + radio[1] : '',
+        portType: 'WIFI', status: 'Online', online: true });
+    }
     result.set(mac, {
       rssi: toNumOrNull(args[5]),
       rxRate: toNumOrNull(args[3]),
@@ -231,6 +240,10 @@ export async function fetchRouter1Devices({ host, username, password, timeoutMs 
 
     const rawText = await devRes.text();
     const devices = parseHuaweiLanUserDevInfo(rawText);
+    // An expired session sometimes returns the login page with HTTP 200.
+    if (!devices.length && !/new\s+Array\(\s*null\s*\)|UserDevices\s*=\s*\[\s*(?:null)?\s*\]/i.test(rawText)) {
+      throw new Error('Router 1 returned an invalid device list.');
+    }
 
     try {
       const assocRes = await fetchWithTimeout(
@@ -243,10 +256,23 @@ export async function fetchRouter1Devices({ host, username, password, timeoutMs 
       );
       if (assocRes.ok) {
         const assocRaw = await assocRes.text();
-        const assocMap = parseHuaweiAssociatedDevices(assocRaw);
+        const associated = [];
+        const assocMap = parseHuaweiAssociatedDevices(assocRaw, associated);
+        for (const station of associated) {
+          const live = devices.find(d => d.online && d.mac === station.mac);
+          if (!live) devices.push(station);
+          else {
+            live.associated = true;
+            live.ip ||= station.ip;
+            live.name ||= station.name;
+            live.portType = 'WIFI';
+            live.port = station.port || live.port;
+          }
+        }
         for (const dev of devices) {
           const assoc = dev.mac ? assocMap.get(dev.mac) : null;
           if (!assoc) continue;
+          dev.associated = true;
           dev.rssi = assoc.rssi;
           dev.rxRate = assoc.rxRate;
           dev.txRate = assoc.txRate;

@@ -1,58 +1,32 @@
-# HomeNet Monitor — 3-Router Home Network & Wiring Dashboard
+# HomeNet Monitor
 
-A lightweight, offline-capable HTML/website dashboard tailored to your exact 3-router home network cabling.
+Run `node server.mjs` or double-click [start-monitor.bat](./start-monitor.bat) on Windows, then open [HomeNet Monitor](http://localhost:3000/). Use a current Node.js release. The dashboard uses Node built-ins and a local copy of [Leaflet](./vendor/leaflet/LICENSE).
 
-## Mapped Wiring Topology (Flat Wired AP: `R1 > R2 > R3`)
+## Network
 
-| Device | IP Address | Port | Connected To | Notes |
-| --- | --- | --- | --- | --- |
-| **Router 1 (Main Router · Huawei EG8041X6-10)** | `192.168.100.1` | `WAN` | Internet / ISP | Main gateway · DHCP `192.168.100.2–200` · 2.4G `HomeWiFi` (Ch 1), 5G `HomeWiFi-5G` |
-| **Router 1 (Main Router)** | `192.168.100.1` | `LAN 1` | **Router 2** `LAN 1` | LAN-to-LAN uplink |
-| **Router 1 (Main Router)** | `192.168.100.1` | `LAN 2` | **TV Plus** (`192.168.100.2`) | Media box |
-| **Router 1 (Main Router)** | `192.168.100.1` | `LAN 3 – LAN 4` | *Blank* | Click in dashboard to assign |
-| **Router 2 (2nd Floor · FiberHome HG6245D)** | `192.168.100.250` | `LAN 1` | **Router 1** `LAN 1` | Uplink from main router (DHCP OFF, DHCPv6 OFF, Wi-Fi OFF) |
-| **Router 2 (2nd Floor)** | `192.168.100.250` | `LAN 2` | **PC** (`192.168.100.80`) | Desktop workstation |
-| **Router 2 (2nd Floor)** | `192.168.100.250` | `LAN 3` | **Router 3** `LAN 1` | Downlink to Wired AP |
-| **Router 2 (2nd Floor)** | `192.168.100.250` | `LAN 4` | *Blank* | Click in dashboard to assign |
-| **Router 3 (Wired AP · Mercusys MW325R)** | `192.168.100.251` | `LAN 1` | **Router 2** `LAN 3` | Wired AP of Router 1 (WDS OFF, DHCP OFF, WAN isolated, `HomeWiFi` Ch 11) |
-| **Router 3 (Wired AP)** | `192.168.100.251` | `LAN 2 – LAN 3` | *Blank* | Click in dashboard to assign |
+Copy [router1-sync.example.json](./router1-sync.example.json) to `router1-sync.json` on the monitor computer and set the host and credentials there. The server also accepts `ROUTER1_HOST`, `ROUTER1_USER` and `ROUTER1_PASS`. The browser never needs a router login. Keep the admin server on localhost and use the Huawei management interface only on a trusted home network. The existing router integration uses HTTP.
 
-> **Wired AP Physical Cabling Note for Mercusys MW325R (Router 3):**
-> Mercusys MW325R v2.0 firmware does not include a software WAN-to-LAN AP Mode switch. With **WDS Bridging OFF**, **DHCP Server OFF**, and **LAN IP `192.168.100.251`** configured, plug the Ethernet cable from Router 2 `LAN 3` into Router 3 **`LAN 1`** (or `LAN 2`/`LAN 3`) — **not** the `WAN` port — so Router 3 acts as a flat, loop-free Wired Access Point on Router 1's `192.168.100.0/24` subnet.
+The dashboard refreshes 10 seconds after each poll. It reads Router 1's LAN device table and, when available, the associated Wi-Fi stations. The same active clients appear in the diagram and list. The count excludes Router 1. Select a client for its address, status, connection and any available port and signal data. A LAN port alone cannot identify a downstream access point or switch. Dotted lines indicate **Connection path unknown**. An explicit upstream device identifier links a client to its reported parent.
 
-## Design & Features
-- **shadcn/ui (Zinc New York) Aesthetic:** Clean light mode by default with a one-click dark mode toggle, crisp 1px borders, tabular numbers, shadcn Cards/Tabs/Alerts/Tables/Switch/Dialogs, and zero external CDN dependencies (100% offline-capable).
-- **Router 3 WDS & ARP Finder:** Inspect live `arp -a` neighbors, assign unidentified hosts (such as `192.168.100.100`) with one click, and batch-probe common Router 3 candidate IPs.
-- **Interactive Topology & Patch Panel:** Visualizes both wired Ethernet links and the wireless WDS bridge arc (`Router 1 <-> Router 3`), plus interactive blank-port assignment and What-If outage simulation.
+When the router is unavailable, the header displays **Saved snapshot** if a previous result exists. The timestamp remains the time of the successful reading. The local server keeps its latest successful inventory in `router1-snapshot.json`. It retries automatically while the dashboard is open. A successful empty result clears the device list.
 
-## How to Run
+## Wi-Fi Coverage
 
-### Option 1: Live ICMP Ping Agent Mode (Recommended)
-Uses Node.js built-ins only (**no `npm install` required**) so the dashboard can send real ICMP `ping` checks to all your routers and devices and auto-detect your PC IP & default gateway:
+Open [Wi-Fi Coverage](http://localhost:3000/#coverage). Router 1 opens at its saved pin or the initial home position in the private `home-location.json` file. For a new installation this optional file accepts a JSON object with numeric `lat` and `lng` fields. Without a pin or home position, the browser can request location access.
 
-- **Windows:** Double-click `start-monitor.bat`
-- **Terminal:**
-  ```bash
-  node server.mjs
-  ```
-  Then open `http://localhost:3000`.
+Open **Map Settings** and drag the marker or edit the coordinates. Check the router's physical location before selecting **Save pin**. The browser saves the pin, range settings and test readings per router and site. Use the same browser profile and localhost address when returning. The map defaults to OpenStreetMap and restricts placement to the Philippines. Map tiles reveal the displayed area to OpenStreetMap. Optional search suggestions use [Photon](https://github.com/komoot/photon) and [OpenStreetMap data](https://www.openstreetmap.org/copyright).
 
-To view the dashboard from your phone on the same Wi-Fi, run:
-```bash
-HOST=0.0.0.0 node server.mjs
-```
-(In PowerShell: `$env:HOST="0.0.0.0"; node server.mjs`)
+The dashed blue 2.4 GHz and solid orange 5 GHz rings represent **Estimated coverage** in meters. Open air, light walls and concrete multiply the selected radii by 1.0, 0.7 and 0.4. Router 3 only supports 2.4 GHz. To measure actual reception, save a pin and use **Add test point** to record readings for each band. Moving a saved pin clears its readings after confirmation.
 
-### Option 2: Standalone HTML Mode
-Double-click `index.html` to open it directly in any browser.
-- Works 100% offline with full interactive topology, port wiring matrix, blank-port editor, outage blast-radius simulator, and local `localStorage` persistence.
-- Uses HTTP probe fallback because browsers cannot send raw ICMP ping packets directly.
+**Find a location** includes optional browser detection and phone GPS on localhost. Stand near the router before using the device's position. The browser stops at a reported accuracy of 30 m or better. Coarse readings above 500 m leave the map in place. Phone GPS uses a temporary encrypted transfer through a separate Cloudflare tunnel and requires a reading within 5 m. Keep the QR code private. The optional phone feature needs cloudflared and the QR encoder bundled with npm on Windows.
+
+Use `node build-wifi-map.mjs` to regenerate [wifi-map.html](./wifi-map.html), the portable map without private coordinates or device data. Map tiles and search need internet access.
+
+## Privacy
+
+Keep `router1-sync.json`, `router1-snapshot.json`, `home-location.json`, `viewer-config.json` and `network-config.json` private. Git ignores these files. The separate read-only viewer shows anonymized network data and has no access to the coverage map or private configuration.
 
 ## Running Automated Tests
 ```bash
 node --test tests/*.test.mjs
 ```
-
-## Configuration & Privacy
-- `router1-sync.json`, `viewer-config.json`, and `network-config.json` are excluded via `.gitignore` so credentials, viewer share tokens, and local hardware MAC addresses are never committed.
-- Copy [`router1-sync.example.json`](./router1-sync.example.json) to `router1-sync.json` locally and set your own router credentials if using Router 1 live client sync.

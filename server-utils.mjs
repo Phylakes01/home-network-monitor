@@ -299,7 +299,13 @@ const ALLOWED_STATIC_FILES = new Map([
   ['/', 'index.html'],
   ['/index.html', 'index.html'],
   ['/styles.css', 'styles.css'],
+  ['/coverage.css', 'coverage.css'],
+  ['/location-fix.js', 'location-fix.js'],
+  ['/coverage.js', 'coverage.js'],
+  ['/vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.css'],
+  ['/vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.js'],
   ['/network-logic.js', 'network-logic.js'],
+  ['/inventory.js', 'inventory.js'],
   ['/app.js', 'app.js'],
 ]);
 

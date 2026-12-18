@@ -2,6 +2,8 @@
 router1-sync.json
 viewer-config.json
 network-config.json
+home-location.json
+router1-snapshot.json
 
 # Runtime & OS files
 *.tmp
