@@ -124,3 +124,23 @@ dd { text-align: right; overflow-wrap: anywhere; }
   #graph { margin: 0 8px; }
   h1 { font-size: 17px; }
 }
+
+/* Physical links remain visible even when a host does not appear in the client table. */
+#usbLegend::before { border-color: #d5ab76; }
+#diagram .usb { stroke: #d5ab76; }
+#diagram.tiered .node { width: 140px; }
+#diagram.tiered .node .icon { width: 46px; height: 46px; }
+#diagram.tiered .node .icon svg { width: 24px; height: 24px; }
+#diagram.tiered .gateway .icon { width: 58px; height: 58px; }
+#diagram.tiered .gateway .icon svg { width: 32px; height: 32px; }
+#diagram.tiered .label { top: calc(100% + 4px); width: max-content; max-width: 100%; padding: 0 4px; gap: 0; }
+#diagram.tiered .ip { font-size: 12px; }
+#diagram .active-client .icon { position: relative; }
+#diagram .active-client .icon::after {
+  content: ""; position: absolute; bottom: -2px; right: -2px; border: 2px solid #101419;
+  background: var(--status); width: 8px; height: 8px; border-radius: 50%;
+}
+#diagram.compact .node { width: 76px; }
+#diagram.compact .node .label { font-size: 12px; max-width: 76px; padding-inline: 1px; }
+#diagram.compact .ip { display: none; }
+#diagram.compact .gateway strong { font-size: 14px; }

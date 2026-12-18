@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory, layout } from '../inventory.js';
+import Net from '../network-logic.js';
+import { sanitizeSnapshotForViewer } from '../viewer-security.mjs';
+import { inventory, layout, withWiring } from '../inventory.js';
 import { parseHuaweiLanUserDevInfo, parseHuaweiAssociatedDevices } from '../router1-sync.mjs';
 
 const pc = { online: true, ip: '192.0.2.11', mac: '02:00:00:00:00:11', port: 'LAN1', portType: 'ETH', name: 'Desk' };
@@ -55,4 +57,61 @@ test('Huawei client lists include stations before DHCP and ignore unrelated arra
   parseHuaweiAssociatedDevices('new stAssociatedDevice("WLANConfiguration.5.AssociatedDevice.1","02:00:00:00:00:12","0","4","3","-53","0","40","0","ax","0","0","0","192.0.2.12","Phone")', associated);
   assert.equal(associated[0].port, 'SSID5');
   assert.equal(inventory([...records,...associated]).length, 2);
+});
+
+test('saved wiring restores R2, R3 and the USB NAS without counting them as live clients', () => {
+  const base = Net.createWiredApTopology();
+  const router = base.nodes.find(n => n.id === 'router-2');
+  const { topology, newNode } = Net.addDeviceToPort(base, router.id, 'usb',
+    { type: 'storage', name: 'NAS Storage', ip: router.ip });
+  const workstation = topology.nodes.find(n => n.id === 'pc');
+  const active = inventory([{ ...pc, mac: workstation.mac }, phone]);
+  const graph = withWiring(topology, active);
+  const find = id => graph.find(d => d.wiringId === id);
+  assert.equal(find('router-2').parent, null);
+  assert.equal(find('router-3').parent, router.id);
+  assert.equal(find('router-3').wiringPort, 'LAN 3 → LAN 1');
+  assert.equal(find(newNode.id).parent, router.id);
+  assert.equal(find(newNode.id).medium, 'USB');
+  assert.equal(find(newNode.id).ip, find(router.id).ip);
+  assert.equal(find('pc').parent, router.id);
+  assert.equal(find('pc').name, 'Desk');
+  assert.equal(find('tv-plus').wiringPort, 'LAN 2');
+  assert.equal(graph.length, 7);
+  assert.deepEqual(graph.filter(d => !d.configuredOnly).map(d => d.id).sort(), active.map(d => d.id).sort());
+  assert.equal(withWiring(topology, []).length, 6);
+  assert.equal(active[0].parent, null);
+  for (const width of [330, 910]) {
+    const { positions, center, width: canvas } = layout(graph, width, 520);
+    assert.equal(canvas, width);
+    assert.equal(positions.size, graph.length);
+    assert.ok(positions.get('internet')[1] < center[1]);
+    assert.ok(center[1] < positions.get(router.id)[1]);
+    assert.ok(positions.get(router.id)[1] < positions.get(newNode.id)[1]);
+    assert.equal(new Set([...positions.values()].map(String)).size, graph.length);
+  }
+});
+
+test('shared host IP and address reuse do not turn a NAS or an unrelated device into a router', () => {
+  const base = Net.createWiredApTopology();
+  const router = base.nodes.find(n => n.id === 'router-2');
+  const { topology } = Net.addDeviceToPort(base, router.id, 'usb', { type: 'storage', name: 'NAS', ip: router.ip });
+  const nodes = withWiring(topology, inventory([{ ...pc, ip: router.ip, mac: router.mac }]));
+  const host = nodes.find(d => d.wiringId === router.id);
+  assert.equal(nodes.find(d => d.usb).parent, host.id);
+  assert.equal(nodes.find(d => d.usb).configuredOnly, true);
+  assert.equal(nodes.find(d => d.wiringId === 'router-3').parent, host.id);
+  const reused = withWiring(topology, inventory([{ ...phone, ip: router.ip }]));
+  assert.equal(reused.find(d => d.wiringId === router.id).configuredOnly, true);
+  assert.equal(reused.find(d => !d.configuredOnly).wiringId, undefined);
+});
+
+test('read-only wiring matches anonymized clients without sending private identities', () => {
+  const topology = Net.createWiredApTopology();
+  const station = topology.nodes.find(n => n.id === 'pc');
+  const snapshot = sanitizeSnapshotForViewer({ topology, syncedDevices: [{...pc, mac: station.mac }] });
+  const nodes = withWiring(snapshot.topology, inventory(snapshot.syncedClients));
+  assert.equal(nodes.length, topology.nodes.length - 1);
+  assert.equal(nodes.find(n => !n.configuredOnly).parent, 'router-2');
+  assert.ok(!JSON.stringify(nodes).includes(station.mac));
 });

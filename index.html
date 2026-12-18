@@ -10,6 +10,7 @@
   <script defer src="./vendor/leaflet/leaflet.js"></script>
   <script defer src="./location-fix.js"></script>
   <script defer src="./coverage.js"></script>
+  <script defer src="./network-logic.js"></script>
   <script defer src="./inventory.js"></script>
   <script defer src="./app.js"></script>
 </head>
@@ -34,10 +35,10 @@
       <div id="graph" tabindex="0" aria-label="Network topology">
         <div id="diagram"></div>
       </div>
-      <div class="line-key"><span>Wired</span><span>Wi-Fi</span><span id="unknownLegend" hidden>Connection path unknown</span></div>
+      <div class="line-key"><span>Wired</span><span>Wi-Fi</span><span id="usbLegend" hidden>USB</span><span id="unknownLegend" hidden>Connection path unknown</span></div>
     </section>
     <aside class="devices" aria-labelledby="listHeading">
-      <h2 id="listHeading">Devices <span id="count"></span></h2>
+      <h2 id="listHeading">Active devices <span id="count"></span></h2>
       <div id="deviceList"></div>
       <p id="empty">Reading Router 1…</p>
       <section id="details" aria-label="Device details" hidden>

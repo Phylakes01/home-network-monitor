@@ -381,7 +381,9 @@ export function sanitizeSnapshotForViewer({
       { portType: isWifi ? 'WIFI' : dev.portType, connectionMedium: isWifi ? 'wifi' : 'wired', icon: guessedIcon },
       clientCounters
     );
+    const matched = NL.findMatchingTopologyNode(sourceTopo, dev);
     sanitizedClients.push({
+      topologyId: matched && !matched.syncedFromRouter1 ? idMap.get(matched.id) : undefined,
       id: `viewer-r1-row-${i + 1}`,
       name: anonName,
       icon: guessedIcon,
